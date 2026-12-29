@@ -23,6 +23,8 @@ import 'package:gge/screens/bedouin_screen.dart';
 import 'package:gge/screens/logs_screen.dart';
 import 'package:gge/screens/inventory_screen.dart';
 import 'package:gge/screens/unit_catalog_screen.dart';
+// ═══ NEW ═══
+import 'package:gge/screens/fire_peaks_screen.dart';
 
 class MainScreen extends StatefulWidget {
   final GgeClient client;
@@ -544,8 +546,26 @@ class _MainScreenState extends State<MainScreen> {
             ),
           ),
         ),
+        // ═══ NEW: قلعة النار ═══
         FadeSlideIn(
           delay: const Duration(milliseconds: 580),
+          child: EnterTile(
+            icon: Icons.local_fire_department_rounded,
+            title: 'قلعة النار',
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFFFF6B35), Color(0xFFB71C1C)],
+            ),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                  builder: (_) => FirePeaksScreen(client: widget.client)),
+            ),
+          ),
+        ),
+        FadeSlideIn(
+          delay: const Duration(milliseconds: 610),
           child: EnterTile(
             icon: Icons.shield_rounded,
             title: 'معسكر الساموراي',
@@ -562,7 +582,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
         ),
         FadeSlideIn(
-          delay: const Duration(milliseconds: 620),
+          delay: const Duration(milliseconds: 650),
           child: EnterTile(
             icon: Icons.castle_rounded,
             title: 'معسكرات البدو',
@@ -579,7 +599,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
         ),
         FadeSlideIn(
-          delay: const Duration(milliseconds: 650),
+          delay: const Duration(milliseconds: 680),
           child: EnterTile(
             icon: Icons.inventory_2_rounded,
             title: 'المخزن / البيع',
@@ -596,7 +616,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
         ),
         FadeSlideIn(
-          delay: const Duration(milliseconds: 680),
+          delay: const Duration(milliseconds: 700),
           child: EnterTile(
             icon: Icons.menu_book_rounded,
             title: 'كاتلوج الجنود',
@@ -613,7 +633,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
         ),
         FadeSlideIn(
-          delay: const Duration(milliseconds: 700),
+          delay: const Duration(milliseconds: 730),
           child: EnterTile(
             icon: Icons.terminal_rounded,
             title: 'Logs',
