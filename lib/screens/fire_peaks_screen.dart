@@ -1159,7 +1159,7 @@ class _FirePeaksCastleSheetState extends State<_FirePeaksCastleSheet> {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  Wing Card (shows melee/ranged power + unit avatars)
+//  Wing Card
 // ═══════════════════════════════════════════════════════════
 class _WingCard extends StatelessWidget {
   final String label;
@@ -1219,7 +1219,6 @@ class _WingCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          // Power breakdown: melee vs ranged
           Row(
             children: [
               Expanded(
@@ -1244,7 +1243,6 @@ class _WingCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          // Unit avatars list
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -1416,7 +1414,7 @@ class _MyUnitsSheet extends StatelessWidget {
                   : ListView.builder(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
                       itemCount: units.length,
-                      itemBuilder: (_, i) => _myUnitRow(units[i]),
+                      itemBuilder: (_, i) => _myUnitRow(context, units[i]),
                     ),
             ),
           ],
@@ -1425,7 +1423,7 @@ class _MyUnitsSheet extends StatelessWidget {
     );
   }
 
-  Widget _myUnitRow(CastleUnit u) {
+  Widget _myUnitRow(BuildContext context, CastleUnit u) {
     final l = leftAmt[u.wodId] ?? 0;
     final m = middleAmt[u.wodId] ?? 0;
     final r = rightAmt[u.wodId] ?? 0;
@@ -1491,7 +1489,6 @@ class _MyUnitsSheet extends StatelessWidget {
               ],
             ),
           ),
-          // Show L/M/R badge if used
           if (used > 0)
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
@@ -1586,7 +1583,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               ),
               const SizedBox(height: 16),
 
-              // Accuracy slider
               _settingLabel('دقة التجسس', '${_accuracy.toStringAsFixed(1)}%'),
               Slider(
                 value: _accuracy, min: 50, max: 100, divisions: 50,
@@ -1599,7 +1595,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                       decoration: TextDecoration.none)),
               const SizedBox(height: 14),
 
-              // Retries
               _settingLabel('عدد المحاولات', '$_retries'),
               Row(
                 children: [
@@ -1618,7 +1613,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               ),
               const SizedBox(height: 14),
 
-              // Retry decrease
               _settingLabel('تخفيض الدقة بعد الفشل', '×${_decrease.toStringAsFixed(2)}'),
               Slider(
                 value: _decrease, min: 0.7, max: 1.0, divisions: 30,
@@ -1628,7 +1622,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               ),
               const SizedBox(height: 14),
 
-              // Radius
               _settingLabel('نطاق المسح', '${_radius.toInt()} tile'),
               Slider(
                 value: _radius,
