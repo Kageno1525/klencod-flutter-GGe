@@ -13,38 +13,36 @@ const int kFirePeaksRadiusStep = 5;
 const int kFirePeaksMaxTypes = 10;
 
 // ═══════════════════════════════════════════════════════════
-//  Target Castle
+//  Target Tower (برج الطائفين)
 // ═══════════════════════════════════════════════════════════
-class FirePeaksCastle {
-  final int x, y, kid, areaId, ownerOid;
-  final String castleName;
-  final String? playerName, allianceName;
-  final int level, wallLevel, gateLevel, moatLevel;
+class FirePeaksTower {
+  final int x, y, kid;
+  final int as;      // Defense Strength (قوة الدفاع)
+  final int rs;      // Remaining Strength (سالب = حي)
+  final int field4;  // mysterious field
   final double distanceFromSource;
   final int sourceAreaId;
   final String sourceName;
   DateTime? lastSpyAt;
 
-  FirePeaksCastle({
+  FirePeaksTower({
     required this.x, required this.y, required this.kid,
-    required this.areaId, required this.ownerOid,
-    required this.castleName, this.playerName, this.allianceName,
-    this.level = 0, this.wallLevel = 0, this.gateLevel = 0, this.moatLevel = 0,
+    required this.as, required this.rs, required this.field4,
     required this.distanceFromSource,
     required this.sourceAreaId, required this.sourceName,
     this.lastSpyAt,
   });
 
+  bool get isDead => rs > 0 && rs < 100000;
+  bool get isAlive => !isDead;
   String get key => '$x,$y,$kid';
   String get coordsLabel => '($x,$y)';
-  String get displayName => castleName.isNotEmpty ? castleName : 'Castle';
 
-  FirePeaksCastle copyWith({DateTime? lastSpyAt}) => FirePeaksCastle(
-        x: x, y: y, kid: kid, areaId: areaId, ownerOid: ownerOid,
-        castleName: castleName, playerName: playerName, allianceName: allianceName,
-        level: level, wallLevel: wallLevel, gateLevel: gateLevel, moatLevel: moatLevel,
-        distanceFromSource: distanceFromSource, sourceAreaId: sourceAreaId,
-        sourceName: sourceName, lastSpyAt: lastSpyAt ?? this.lastSpyAt,
+  FirePeaksTower copyWith({DateTime? lastSpyAt}) => FirePeaksTower(
+        x: x, y: y, kid: kid, as: as, rs: rs, field4: field4,
+        distanceFromSource: distanceFromSource,
+        sourceAreaId: sourceAreaId, sourceName: sourceName,
+        lastSpyAt: lastSpyAt ?? this.lastSpyAt,
       );
 }
 
@@ -72,22 +70,23 @@ class FpWing {
   int get meleeAttack => units.where((u) => u.isMelee).fold(0, (s, u) => s + u.meleePower);
   int get rangedAttack => units.where((u) => u.isRanged).fold(0, (s, u) => s + u.rangedPower);
   int get totalAttack => meleeAttack + rangedAttack;
-
   int get meleeUnitCount => units.where((u) => u.isMelee).fold(0, (s, u) => s + u.amount);
   int get rangedUnitCount => units.where((u) => u.isRanged).fold(0, (s, u) => s + u.amount);
-
   bool get isEmpty => units.isEmpty;
 }
 
 class FpSpyReport {
   final int targetX, targetY, targetKid;
   final FpWing left, middle, right, courtyard;
+  final int asDefense, dl;
   final DateTime fetchedAt;
 
   FpSpyReport({
     required this.targetX, required this.targetY, required this.targetKid,
     required this.left, required this.middle, required this.right,
-    required this.courtyard, required this.fetchedAt,
+    required this.courtyard,
+    this.asDefense = 0, this.dl = 0,
+    required this.fetchedAt,
   });
 
   bool get hasData =>
@@ -102,9 +101,6 @@ class FpSpyReport {
   bool matches(int x, int y) => targetX == x && targetY == y;
 }
 
-// ═══════════════════════════════════════════════════════════
-//  Spy Result
-// ═══════════════════════════════════════════════════════════
 class FpSpyResult {
   final bool success;
   final String? error;
@@ -122,9 +118,6 @@ class FpSpyResult {
       FpSpyResult._(success: false, error: e, attempts: attempts, finalAccuracy: accuracy);
 }
 
-// ═══════════════════════════════════════════════════════════
-//  Settings
-// ═══════════════════════════════════════════════════════════
 class FpSettings {
   double spyAccuracy;
   int maxRetries;
@@ -167,9 +160,6 @@ class FpSettings {
   }
 }
 
-// ═══════════════════════════════════════════════════════════
-//  Counter Suggestion
-// ═══════════════════════════════════════════════════════════
 class FpCounterSuggestion {
   final List<List<int>> left, middle, right;
   final String reason;
@@ -182,9 +172,6 @@ class FpCounterSuggestion {
       right.fold<int>(0, (s, e) => s + e[1]);
 }
 
-// ═══════════════════════════════════════════════════════════
-//  Attack Result
-// ═══════════════════════════════════════════════════════════
 class FpAttackResult {
   final bool success;
   final String? error;
@@ -218,12 +205,10 @@ class FirePeaksAttackService {
     } catch (_) {}
   }
 
-  // ─── SCAN ────────────────────────────────────────────────
-  Future<List<FirePeaksCastle>> scanArea({
+  // ─── SCAN (type 2 + AS > 0 = أبراج الطائفين) ────────────────
+  Future<List<FirePeaksTower>> scanArea({
     required OwnedCastle source,
     required int radiusTiles,
-    required Set<int> allyIds,
-    required int myPid,
     void Function(int done, int total)? onProgress,
   }) async {
     if (_lastScanAt != null && DateTime.now().difference(_lastScanAt!).inSeconds < 10) {
@@ -251,7 +236,7 @@ class FirePeaksAttackService {
     }
     if (chunks.length > 40) chunks.removeRange(40, chunks.length);
 
-    final found = <FirePeaksCastle>[];
+    final found = <FirePeaksTower>[];
     final seen = <String>{};
     int done = 0;
 
@@ -263,35 +248,22 @@ class FirePeaksAttackService {
             responseCmd: 'gaa', timeoutMs: 15000, isAction: false);
         if (resp.resultCode == 0 && resp.payload != null) {
           final data = jsonDecode(resp.payload!) as Map<String, dynamic>;
-          final owners = <int, Map<String, dynamic>>{};
-          for (final o in (data['OI'] as List? ?? [])) {
-            if (o is Map) {
-              final oid = _asInt(o['OID']);
-              if (oid > 0) owners[oid] = Map<String, dynamic>.from(o);
-            }
-          }
           for (final entry in (data['AI'] as List? ?? [])) {
             if (entry is! List || entry.length < 5) continue;
-            if (_asInt(entry[0]) != 12) continue;
+            if (_asInt(entry[0]) != 2) continue;         // type 2 = towers + empty
             final x = _asInt(entry[1]), y = _asInt(entry[2]);
-            final areaId = _asInt(entry[3]), ownerOid = _asInt(entry[4]);
-            if (ownerOid <= 0 || ownerOid == myPid || allyIds.contains(ownerOid)) continue;
+            final asVal = _asInt(entry[3]);
+            if (asVal <= 0) continue;                    // empty cell → skip
             final key = '$x,$y';
             if (seen.contains(key)) continue;
             seen.add(key);
 
-            final owner = owners[ownerOid];
+            final field4 = entry.length > 4 ? _asInt(entry[4]) : 0;
+            final rsVal = entry.length > 5 ? _asInt(entry[5]) : 0;
             final dx = x - cx, dy = y - cy;
-            found.add(FirePeaksCastle(
-              x: x, y: y, kid: source.kingdomId, areaId: areaId,
-              ownerOid: ownerOid,
-              castleName: entry.length > 10 ? (entry[10]?.toString() ?? '') : '',
-              playerName: owner?['N']?.toString(),
-              allianceName: owner?['AN']?.toString(),
-              level: entry.length > 5 ? _asInt(entry[5]) : 0,
-              wallLevel: entry.length > 6 ? _asInt(entry[6]) : 0,
-              gateLevel: entry.length > 7 ? _asInt(entry[7]) : 0,
-              moatLevel: entry.length > 8 ? _asInt(entry[8]) : 0,
+            found.add(FirePeaksTower(
+              x: x, y: y, kid: source.kingdomId,
+              as: asVal, rs: rsVal, field4: field4,
               distanceFromSource: sqrt(dx * dx + dy * dy),
               sourceAreaId: source.areaId, sourceName: source.displayName,
             ));
@@ -310,7 +282,7 @@ class FirePeaksAttackService {
 
   // ─── AUTO SPY ────────────────────────────────────────────
   Future<FpSpyResult> autoSpy({
-    required FirePeaksCastle target,
+    required FirePeaksTower target,
     required OwnedCastle source,
     required FpSettings settings,
     required Map<int, UnitCatalogEntry> catalog,
@@ -320,7 +292,6 @@ class FirePeaksAttackService {
       await _ensureKingdom(target.kid);
       onStatus?.call('ssi: جلب عدد الجواسيس...');
 
-      // 1. ssi → AS (scout count)
       final ssiResp = await conn.sendXtAndWait('ssi',
           jsonEncode({'TX': target.x, 'TY': target.y, 'KID': target.kid}),
           responseCmd: 'ssi', timeoutMs: 15000, isAction: false);
@@ -385,7 +356,7 @@ class FirePeaksAttackService {
     }
   }
 
-  FpSpyReport? _parseSsu(String payload, FirePeaksCastle target,
+  FpSpyReport? _parseSsu(String payload, FirePeaksTower target,
       Map<int, UnitCatalogEntry> catalog) {
     try {
       final data = jsonDecode(payload) as Map<String, dynamic>;
@@ -400,7 +371,7 @@ class FirePeaksAttackService {
           final wodId = _asInt(e[0]), amt = _asInt(e[1]);
           if (wodId <= 0 || amt <= 0) continue;
           final info = catalog[wodId];
-          // 🔥 Filter: only soldiers (melee or ranged from catalog)
+          // 🔥 filter: only soldiers (melee/ranged from catalog)
           if (info == null) continue;
           if (info.role != 'melee' && info.role != 'ranged') continue;
           units.add(FpSpyUnit(wodId: wodId, amount: amt, info: info));
@@ -408,12 +379,20 @@ class FirePeaksAttackService {
         return FpWing(units: units);
       }
 
+      int asDef = 0, dl = 0;
+      final ai = data['AI'] as Map?;
+      if (ai != null) {
+        dl = _asInt(ai['DL']);
+      }
+      asDef = _asInt(data['AS']);
+
       return FpSpyReport(
         targetX: target.x, targetY: target.y, targetKid: target.kid,
         left: s.isNotEmpty ? parseWing(s[0]) : FpWing.empty,
         middle: s.length > 1 ? parseWing(s[1]) : FpWing.empty,
         right: s.length > 2 ? parseWing(s[2]) : FpWing.empty,
         courtyard: s.length > 3 ? parseWing(s[3]) : FpWing.empty,
+        asDefense: asDef, dl: dl,
         fetchedAt: DateTime.now(),
       );
     } catch (_) { return null; }
@@ -432,14 +411,12 @@ class FirePeaksAttackService {
     final totalEnemy = report.totalPower;
     if (totalEnemy <= 0) return FpCounterSuggestion.empty('التقرير فارغ');
 
-    // Target: 1.5x safety factor
     const safety = 1.5;
     final targetTotal = (totalEnemy * safety).ceil();
 
     int wingTarget(int enemyPower) =>
         totalEnemy > 0 ? (targetTotal * enemyPower / totalEnemy).ceil() : 0;
 
-    // Sort by attack power (strongest first)
     final sorted = List<CastleUnit>.from(combat)..sort((a, b) {
       final pa = (a.info!.rangedAttack + a.info!.meleeAttack);
       final pb = (b.info!.rangedAttack + b.info!.meleeAttack);
@@ -447,7 +424,6 @@ class FirePeaksAttackService {
     });
     final remaining = <int, int>{for (final u in sorted) u.wodId: u.amount};
 
-    // Counter preference per wing based on enemy composition
     List<List<int>> allocate({
       required int targetPower,
       required int maxSlots,
@@ -457,7 +433,6 @@ class FirePeaksAttackService {
       final out = <List<int>>[];
       int power = 0;
 
-      // Prefer melee if enemy has more ranged, prefer ranged if enemy has more melee
       bool preferMelee = enemyRanged > enemyMelee;
       final preferred = sorted.where((u) => preferMelee
           ? u.info!.role == 'melee'
@@ -485,25 +460,18 @@ class FirePeaksAttackService {
     }
 
     final leftOut = allocate(
-      targetPower: wingTarget(report.left.totalAttack),
-      maxSlots: 2,
-      enemyMelee: report.left.meleeUnitCount,
-      enemyRanged: report.left.rangedUnitCount,
+      targetPower: wingTarget(report.left.totalAttack), maxSlots: 2,
+      enemyMelee: report.left.meleeUnitCount, enemyRanged: report.left.rangedUnitCount,
     );
     final middleOut = allocate(
-      targetPower: wingTarget(report.middle.totalAttack),
-      maxSlots: 6,
-      enemyMelee: report.middle.meleeUnitCount,
-      enemyRanged: report.middle.rangedUnitCount,
+      targetPower: wingTarget(report.middle.totalAttack), maxSlots: 6,
+      enemyMelee: report.middle.meleeUnitCount, enemyRanged: report.middle.rangedUnitCount,
     );
     final rightOut = allocate(
-      targetPower: wingTarget(report.right.totalAttack),
-      maxSlots: 2,
-      enemyMelee: report.right.meleeUnitCount,
-      enemyRanged: report.right.rangedUnitCount,
+      targetPower: wingTarget(report.right.totalAttack), maxSlots: 2,
+      enemyMelee: report.right.meleeUnitCount, enemyRanged: report.right.rangedUnitCount,
     );
 
-    // Enforce max types
     int typeCount() => {...leftOut.map((e) => e[0]),
         ...middleOut.map((e) => e[0]), ...rightOut.map((e) => e[0])}.length;
     while (typeCount() > maxTypes && middleOut.isNotEmpty) middleOut.removeLast();
@@ -522,7 +490,7 @@ class FirePeaksAttackService {
 
   // ─── ATTACK ──────────────────────────────────────────────
   Future<FpAttackResult> attack({
-    required FirePeaksCastle target,
+    required FirePeaksTower target,
     required OwnedCastle source,
     required int lordId,
     required List<List<int>> leftUnits,
