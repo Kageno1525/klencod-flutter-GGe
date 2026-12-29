@@ -243,6 +243,9 @@ class FirePeaksAttackService {
     final seen = <String>{};
     int doneChunks = 0;
 
+    TrafficLog.add('ST',
+        '[FP-Scan] Starting: radius=$radiusTiles, source=($cx,$cy), chunks=${chunks.length}');
+
     for (final chunk in chunks) {
       try {
         final resp = await conn.sendXtAndWait('gaa',
@@ -269,6 +272,7 @@ class FirePeaksAttackService {
       }
     }
 
+    TrafficLog.add('ST', '[FP-Scan] Phase 1 done: ${candidates.length} candidates');
     if (candidates.isEmpty) return [];
 
     // ─── Phase 2: ssi probe على كل candidate (batches of 20) ─
@@ -307,28 +311,43 @@ class FirePeaksAttackService {
     }
 
     towers.sort((a, b) => a.distanceFromSource.compareTo(b.distanceFromSource));
+    TrafficLog.add('ST', '[FP-Scan] Done: ${towers.length} towers found');
     return towers;
   }
 
+  /// 🔧 FIXED: يدعم شكلين من AI
+  /// - ssi: AI = [[2, x, y, as, f4, rs, kid]]  (nested)
+  /// - adi: AI = [2, x, y, as, f4, rs, kid]    (flat)
   Future<Map<String, int>?> _ssiProbe(int x, int y, int kid) async {
     try {
       final resp = await conn.sendXtAndWait('ssi',
         jsonEncode({'TX': x, 'TY': y, 'KID': kid}),
         responseCmd: 'ssi', timeoutMs: 10000, isAction: false,
       );
-      if (resp.resultCode != 0 || resp.payload == null) return null;
+      if (resp.resultCode != 0 || resp.payload == null) {
+        return null;
+      }
       final data = jsonDecode(resp.payload!) as Map<String, dynamic>;
       final gaa = data['gaa'] as Map?;
-      final ai = gaa?['AI'] as List?;
-      if (ai == null || ai.length < 7) return null;
-      final asVal = _asInt(ai[3]);
+      final ai = gaa?['AI'];
+      if (ai == null || ai is! List || ai.isEmpty) return null;
+
+      final dynamic first = ai[0];
+      final List entry = first is List ? first : ai;
+
+      if (entry.length < 7) return null;
+      final asVal = _asInt(entry[3]);
       if (asVal <= 0) return null;
+
+      TrafficLog.add('ST',
+          '[FP-Probe] ($x,$y) ✅ TOWER AS=$asVal RS=${_asInt(entry[5])}');
       return {
         'as': asVal,
-        'rs': _asInt(ai[5]),
-        'field4': _asInt(ai[4]),
+        'rs': _asInt(entry[5]),
+        'field4': _asInt(entry[4]),
       };
-    } catch (_) {
+    } catch (e) {
+      TrafficLog.add('ER', '[FP-Probe] ($x,$y) error: $e');
       return null;
     }
   }
@@ -467,7 +486,6 @@ class FirePeaksAttackService {
     // ⚠️ لو الجنود مش في الكاتلوج → نستخدم AS كـ fallback
     int totalEnemy = report.totalPower;
     if (totalEnemy <= 0) {
-      // Fallback: استخدم AS من التقرير
       totalEnemy = report.asDefense > 0 ? report.asDefense : report.totalDefenders * 10;
     }
     if (totalEnemy <= 0) return FpCounterSuggestion.empty('التقرير فارغ');
@@ -523,14 +541,12 @@ class FirePeaksAttackService {
       return out;
     }
 
-    // لو totalPower=0 (كل الجنود مش في الكاتلوج) → وزع بالتساوي
     int lPow, mPow, rPow;
     if (report.totalPower > 0) {
       lPow = wingTarget(report.left.totalAttack);
       mPow = wingTarget(report.middle.totalAttack);
       rPow = wingTarget(report.right.totalAttack);
     } else {
-      // Fallback: توزيع نسبي بعدد الجنود
       final lUnits = report.left.totalUnits;
       final mUnits = report.middle.totalUnits;
       final rUnits = report.right.totalUnits;
