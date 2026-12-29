@@ -17,9 +17,9 @@ const int kFirePeaksMaxTypes = 10;
 // ═══════════════════════════════════════════════════════════
 class FirePeaksTower {
   final int x, y, kid;
-  final int as;      // Defense Strength
-  final int rs;      // Remaining Strength
-  final int field4;  // field from AI[4]
+  final int as;
+  final int rs;
+  final int field4;
   final double distanceFromSource;
   final int sourceAreaId;
   final String sourceName;
@@ -238,13 +238,13 @@ class FirePeaksAttackService {
     }
     if (chunks.length > 40) chunks.removeRange(40, chunks.length);
 
+    TrafficLog.add('ST',
+        '[FP-Scan] source=($cx,$cy) KID=${source.kingdomId} radius=$radiusTiles chunks=${chunks.length}');
+
     // ─── Phase 1: gaa عادي → نجمع type-2 candidates ─────────
     final candidates = <List<int>>[];
     final seen = <String>{};
     int doneChunks = 0;
-
-    TrafficLog.add('ST',
-        '[FP-Scan] Starting: radius=$radiusTiles, source=($cx,$cy), chunks=${chunks.length}');
 
     for (final chunk in chunks) {
       try {
@@ -263,8 +263,14 @@ class FirePeaksAttackService {
             seen.add(key);
             candidates.add([x, y]);
           }
+        } else {
+          TrafficLog.add('ER',
+              '[FP-Scan] gaa chunk [${chunk[0]},${chunk[1]},${chunk[2]},${chunk[3]}] err=${resp.resultCode}');
         }
-      } catch (_) {}
+      } catch (e) {
+        TrafficLog.add('ER',
+            '[FP-Scan] gaa chunk [${chunk[0]},${chunk[1]}] exception: $e');
+      }
       doneChunks++;
       onProgress?.call(doneChunks, chunks.length + candidates.length);
       if (doneChunks < chunks.length) {
@@ -272,12 +278,14 @@ class FirePeaksAttackService {
       }
     }
 
-    TrafficLog.add('ST', '[FP-Scan] Phase 1 done: ${candidates.length} candidates');
+    TrafficLog.add('ST', '[FP-Scan] Phase1: ${candidates.length} candidates');
     if (candidates.isEmpty) return [];
 
-    // ─── Phase 2: ssi probe على كل candidate (batches of 20) ─
+    // ─── Phase 2: ssi probe — BATCH SIZE = 3 (تقليل التوازي) ─
+    // السبب: _xtCtrl broadcast → لو فيه 20 بالتوازي، كلهم هياخدوا نفس الـ response!
     final towers = <FirePeaksTower>[];
-    const batchSize = 20;
+    int probeHits = 0, probeFails = 0, probeNulls = 0;
+    const batchSize = 3;
 
     for (int i = 0; i < candidates.length; i += batchSize) {
       final batch = candidates.skip(i).take(batchSize).toList();
@@ -287,14 +295,23 @@ class FirePeaksAttackService {
 
       for (int j = 0; j < results.length; j++) {
         final info = results[j];
-        if (info == null) continue;
         final c = batch[j];
+        if (info == null) {
+          probeNulls++;
+          continue;
+        }
+        final asVal = info['as'] ?? 0;
+        if (asVal <= 0) {
+          probeFails++;
+          continue;
+        }
+        probeHits++;
         final dx = c[0] - cx, dy = c[1] - cy;
         towers.add(FirePeaksTower(
           x: c[0], y: c[1], kid: source.kingdomId,
-          as: info['as']!,
-          rs: info['rs']!,
-          field4: info['field4']!,
+          as: asVal,
+          rs: info['rs'] ?? 0,
+          field4: info['field4'] ?? 0,
           distanceFromSource: sqrt(dx * dx + dy * dy),
           sourceAreaId: source.areaId,
           sourceName: source.displayName,
@@ -306,25 +323,37 @@ class FirePeaksAttackService {
           : candidates.length);
       onProgress?.call(done, chunks.length + candidates.length);
       if (i + batchSize < candidates.length) {
-        await Future.delayed(const Duration(milliseconds: 200));
+        await Future.delayed(const Duration(milliseconds: 100));
       }
     }
 
     towers.sort((a, b) => a.distanceFromSource.compareTo(b.distanceFromSource));
-    TrafficLog.add('ST', '[FP-Scan] Done: ${towers.length} towers found');
+    TrafficLog.add('ST',
+        '[FP-Scan] DONE: towers=${towers.length} hits=$probeHits fails=$probeFails nulls=$probeNulls');
     return towers;
   }
 
-  /// 🔧 FIXED: يدعم شكلين من AI
-  /// - ssi: AI = [[2, x, y, as, f4, rs, kid]]  (nested)
-  /// - adi: AI = [2, x, y, as, f4, rs, kid]    (flat)
+  /// 🔧 FIXED: predicate على TX/TY عشان نتفادى broadcast collision
   Future<Map<String, int>?> _ssiProbe(int x, int y, int kid) async {
     try {
       final resp = await conn.sendXtAndWait('ssi',
         jsonEncode({'TX': x, 'TY': y, 'KID': kid}),
         responseCmd: 'ssi', timeoutMs: 10000, isAction: false,
+        // ✅ الفلتر الحيوي: لازم الـ response يكون لنفس الـ TX/TY
+        predicate: (m) {
+          if (m.payload == null) return false;
+          try {
+            final data = jsonDecode(m.payload!) as Map;
+            final tx = (data['TX'] as num?)?.toInt();
+            final ty = (data['TY'] as num?)?.toInt();
+            return tx == x && ty == y;
+          } catch (_) {
+            return false;
+          }
+        },
       );
       if (resp.resultCode != 0 || resp.payload == null) {
+        TrafficLog.add('ST', '[FP-Probe] ($x,$y) err=${resp.resultCode}');
         return null;
       }
       final data = jsonDecode(resp.payload!) as Map<String, dynamic>;
@@ -332,6 +361,9 @@ class FirePeaksAttackService {
       final ai = gaa?['AI'];
       if (ai == null || ai is! List || ai.isEmpty) return null;
 
+      // ✅ يدعم شكلين:
+      //   ssi → AI = [[2, x, y, as, f4, rs, kid]]  (nested)
+      //   adi → AI = [2, x, y, as, f4, rs, kid]    (flat)
       final dynamic first = ai[0];
       final List entry = first is List ? first : ai;
 
@@ -347,7 +379,7 @@ class FirePeaksAttackService {
         'field4': _asInt(entry[4]),
       };
     } catch (e) {
-      TrafficLog.add('ER', '[FP-Probe] ($x,$y) error: $e');
+      TrafficLog.add('ER', '[FP-Probe] ($x,$y) exception: $e');
       return null;
     }
   }
@@ -368,7 +400,15 @@ class FirePeaksAttackService {
 
       final ssiResp = await conn.sendXtAndWait('ssi',
           jsonEncode({'TX': target.x, 'TY': target.y, 'KID': target.kid}),
-          responseCmd: 'ssi', timeoutMs: 15000, isAction: false);
+          responseCmd: 'ssi', timeoutMs: 15000, isAction: false,
+          predicate: (m) {
+            if (m.payload == null) return false;
+            try {
+              final d = jsonDecode(m.payload!) as Map;
+              return (d['TX'] as num?)?.toInt() == target.x &&
+                     (d['TY'] as num?)?.toInt() == target.y;
+            } catch (_) { return false; }
+          });
       if (ssiResp.resultCode != 0 || ssiResp.payload == null) {
         return FpSpyResult.fail('SSI_${ssiResp.resultCode}');
       }
@@ -408,7 +448,17 @@ class FirePeaksAttackService {
         try {
           final ssuResp = await conn.sendXtAndWait('ssu',
               jsonEncode({'TX': target.x, 'TY': target.y}),
-              responseCmd: 'ssu', timeoutMs: 15000, isAction: false);
+              responseCmd: 'ssu', timeoutMs: 15000, isAction: false,
+              predicate: (m) {
+                if (m.payload == null) return false;
+                try {
+                  final d = jsonDecode(m.payload!) as Map;
+                  final ai = d['AI'] as Map?;
+                  final tx = (ai?['X'] as num?)?.toInt();
+                  final ty = (ai?['Y'] as num?)?.toInt();
+                  return tx == target.x && ty == target.y;
+                } catch (_) { return true; }
+              });
           if (ssuResp.resultCode == 0 && ssuResp.payload != null) {
             final report = _parseSsu(ssuResp.payload!, target, catalog);
             if (report != null && report.hasData) {
@@ -444,10 +494,7 @@ class FirePeaksAttackService {
           if (e is! List || e.length < 2) continue;
           final wodId = _asInt(e[0]), amt = _asInt(e[1]);
           if (wodId <= 0 || amt <= 0) continue;
-
-          // 🔥 فلتر: count <= 5 = معدة، count > 5 = جندي
-          if (amt <= 5) continue;
-
+          if (amt <= 5) continue;  // معدة
           final info = catalog[wodId];
           units.add(FpSpyUnit(wodId: wodId, amount: amt, info: info));
         }
@@ -483,7 +530,6 @@ class FirePeaksAttackService {
         u.isCombat && u.amount > 0 && u.info != null).toList();
     if (combat.isEmpty) return FpCounterSuggestion.empty('لا توجد وحدات قتالية');
 
-    // ⚠️ لو الجنود مش في الكاتلوج → نستخدم AS كـ fallback
     int totalEnemy = report.totalPower;
     if (totalEnemy <= 0) {
       totalEnemy = report.asDefense > 0 ? report.asDefense : report.totalDefenders * 10;
