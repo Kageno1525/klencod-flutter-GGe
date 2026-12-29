@@ -11,6 +11,10 @@ import 'package:gge/screens/login_screen.dart';
 import 'package:gge/services/notifications_service.dart';
 import 'package:gge/services/background_service.dart';
 
+// ✅ FIX: RouteObserver لـ RouteAware (تحتاجه commanders_screen)
+final RouteObserver<ModalRoute<void>> routeObserver =
+    RouteObserver<ModalRoute<void>>();
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
@@ -201,6 +205,7 @@ class GgeAppState extends State<GgeApp> with WidgetsBindingObserver {
     return MaterialApp(
       title: 'GGE Bot',
       debugShowCheckedModeBanner: false,
+      navigatorObservers: [routeObserver],  // ✅ FIX: أضف السطر ده
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
       themeMode: _isDark ? ThemeMode.dark : ThemeMode.light,
