@@ -27,6 +27,11 @@ class _CommandersScreenState extends State<CommandersScreen> {
   int _staleReloadAttempts = 0;
   static const int _maxStaleReloadAttempts = 3;
 
+  // ✅ FIX: polling دائم كل 5 ثواني (مهما كانت الحالة)
+  int _pollCount = 0;
+  bool _pollRunning = false;
+  static const int _kPollInterval = 5;
+
   @override
   void initState() {
     super.initState();
@@ -59,21 +64,24 @@ class _CommandersScreenState extends State<CommandersScreen> {
   void _startTimer() {
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
-      final hasAny = _commanders.any((c) => c.movement != null);
-      if (!hasAny) {
-        _timer?.cancel();
-        return;
-      }
+      if (!mounted || _loading || _bulkRunning) return;
+
+      // ✅ setState للعدادت لو فيه حركات نشطة
       final hasActive = _commanders.any((c) =>
           c.movement != null && !_isMovementFullyDone(c.movement!));
       if (hasActive) {
         setState(() {});
-        return;
       }
-      setState(() {});
-      _timer?.cancel();
-      _silentReloadAndRestart();
+
+      // ✅ polling دائم كل 5 ثواني — بغض النظر عن أي حاجة
+      _pollCount++;
+      if (_pollCount >= _kPollInterval && !_pollRunning) {
+        _pollCount = 0;
+        _pollRunning = true;
+        _loadCommanders(silent: true).whenComplete(() {
+          _pollRunning = false;
+        });
+      }
     });
   }
 
@@ -83,25 +91,12 @@ class _CommandersScreenState extends State<CommandersScreen> {
     return true;
   }
 
-  Future<void> _silentReloadAndRestart() async {
-    if (_staleReloadAttempts >= _maxStaleReloadAttempts) return;
-    _staleReloadAttempts++;
-    await Future.delayed(const Duration(seconds: 3));
-    if (!mounted) return;
-    await _loadCommanders(silent: true);
-    if (!mounted) return;
-    final stillStale = _commanders.any((c) =>
-        c.movement != null && _isMovementFullyDone(c.movement!));
-    if (!stillStale) _staleReloadAttempts = 0;
-  }
-
   /// ✅ زي القديم: قابلة للاسترجاع لو busy ومش return
-  /// (mcm بيشتغل مع متحرك ومتمركز — مش محتاجين نفرق)
   bool _isRecallable(CommanderInfo c) {
     final m = c.movement;
     if (m == null) return false;
     if (m.movementId <= 0) return false;
-    if (m.isReturning) return false; // في طريق العودة أصلاً
+    if (m.isReturning) return false;
     return true;
   }
 
