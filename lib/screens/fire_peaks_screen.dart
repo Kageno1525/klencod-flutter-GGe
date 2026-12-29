@@ -98,19 +98,16 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
     if (_source == null) return;
     final key = tile.key;
 
-    // لو verified بالفعل → افتح مباشرة
     if (tile.verified && tile.isTower) {
       await _showTowerSheet(tile);
       return;
     }
 
-    // لو verified وفاضي → متعملش حاجة
     if (tile.verified && !tile.isTower) {
       _snack('الـ tile ده فاضي', AppTheme.orange);
       return;
     }
 
-    // ⏳ verify
     if (_verifyingKeys.contains(key)) return;
     setState(() => _verifyingKeys.add(key));
     _snack('⏳ جاري التحقق من ${tile.coordsLabel}...', kFpOrange);
@@ -120,7 +117,6 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
     setState(() => _verifyingKeys.remove(key));
 
     if (verified == null) {
-      // فاضي
       setState(() {
         final idx = _towersFound.indexWhere(
             (t) => t.x == tile.x && t.y == tile.y && t.kid == tile.kid);
@@ -132,7 +128,6 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
       return;
     }
 
-    // ✅ برج مؤكد
     setState(() {
       final idx = _towersFound.indexWhere(
           (t) => t.x == tile.x && t.y == tile.y && t.kid == tile.kid);
@@ -1185,7 +1180,7 @@ class _MyUnitsSheet extends StatelessWidget {
                   : ListView.builder(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
                       itemCount: units.length,
-                      itemBuilder: (_, i) => _myUnitRow(units[i]),
+                      itemBuilder: (ctx, i) => _myUnitRow(ctx, units[i]),
                     ),
             ),
           ],
@@ -1194,7 +1189,7 @@ class _MyUnitsSheet extends StatelessWidget {
     );
   }
 
-  Widget _myUnitRow(CastleUnit u) {
+  Widget _myUnitRow(BuildContext context, CastleUnit u) {
     final l = leftAmt[u.wodId] ?? 0, m = middleAmt[u.wodId] ?? 0, r = rightAmt[u.wodId] ?? 0;
     final used = l + m + r;
     final roleColor = u.info?.role == 'ranged' ? kFpRanged : kFpMelee;
