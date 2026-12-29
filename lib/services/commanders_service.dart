@@ -77,8 +77,12 @@ class CommandersService {
 
         bool isDone;
         if (movType == 1) {
-          if (twd != null && pwd != null) {
+          // ✅ FIX: guard ضد TWD=0/PWD=0 (بتخلي حركة حقيقية تتخطى)
+          if (twd != null && pwd != null && twd > 0) {
             isDone = twd <= pwd;
+          } else if (tt != null && tt > 0) {
+            // fallback: احسب من TT/PT لو TWD مش موجود
+            isDone = pt != null && pt >= tt;
           } else {
             isDone = false;
           }
@@ -91,6 +95,7 @@ class CommandersService {
         }
 
         if (isDone) continue;
+
 
         final targetX = ta != null && ta.length > 1 ? _asInt(ta[1]) : 0;
         final targetY = ta != null && ta.length > 2 ? _asInt(ta[2]) : 0;

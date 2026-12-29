@@ -186,14 +186,21 @@ class LordMovement {
   int get stationRemainingSeconds {
     if (stationTotalSeconds == null || stationPaidSeconds == null) return 0;
     final elapsed = DateTime.now().difference(fetchedAt).inSeconds;
-    return (stationTotalSeconds! - stationPaidSeconds! - elapsed)
+    // ✅ FIX: الـ station timer يبدأ من لحظة الوصول مش من لحظة الجلب
+    final timeToArrival = (totalTime - paidTime).clamp(0, 999999);
+    final stationElapsed =
+        elapsed > timeToArrival ? elapsed - timeToArrival : 0;
+    return (stationTotalSeconds! - stationPaidSeconds! - stationElapsed)
         .clamp(0, 999999);
   }
 
   DateTime? get stationReturnAt {
     if (stationTotalSeconds == null || stationPaidSeconds == null) return null;
-    return fetchedAt
-        .add(Duration(seconds: stationTotalSeconds! - stationPaidSeconds!));
+    // ✅ FIX: وقت الوصول + وقت الـ station كامل
+    final timeToArrival = (totalTime - paidTime).clamp(0, 999999);
+    return fetchedAt.add(Duration(
+      seconds: timeToArrival + stationTotalSeconds! - stationPaidSeconds!,
+    ));
   }
 
   bool get isStationed =>
