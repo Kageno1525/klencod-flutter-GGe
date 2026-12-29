@@ -323,7 +323,8 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
                     color: dead ? Colors.grey.withOpacity(0.15) : kFpOrange.withOpacity(0.15),
                     borderRadius: BorderRadius.circular(12)),
                   child: Icon(
-                    dead ? Icons.skull_rounded : Icons.local_fire_department_rounded,
+                    // ✅ FIX: skull_rounded → dangerous_rounded
+                    dead ? Icons.dangerous_rounded : Icons.local_fire_department_rounded,
                     color: dead ? Colors.grey : kFpOrange, size: 22),
                 ),
                 const SizedBox(width: 12),
@@ -1074,7 +1075,8 @@ class _MyUnitsSheet extends StatelessWidget {
                   : ListView.builder(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
                       itemCount: units.length,
-                      itemBuilder: (_, i) => _myUnitRow(units[i]),
+                      // ✅ FIX: pass context
+                      itemBuilder: (ctx, i) => _myUnitRow(ctx, units[i]),
                     ),
             ),
           ],
@@ -1083,7 +1085,8 @@ class _MyUnitsSheet extends StatelessWidget {
     );
   }
 
-  Widget _myUnitRow(CastleUnit u) {
+  // ✅ FIX: accept BuildContext
+  Widget _myUnitRow(BuildContext context, CastleUnit u) {
     final l = leftAmt[u.wodId] ?? 0, m = middleAmt[u.wodId] ?? 0, r = rightAmt[u.wodId] ?? 0;
     final used = l + m + r;
     final roleColor = u.info?.role == 'ranged' ? kFpRanged : kFpMelee;
