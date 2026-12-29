@@ -64,9 +64,19 @@ class CommandersService {
         final twd = _asIntOrNull(um?['TWD']);
         final pwd = _asIntOrNull(um?['PWD']);
         final mid = _asInt(mov['MID']);
-
         final ta = mov['TA'] as List?;
         final sa = mov['SA'] as List?;
+
+        // ✅ FIX: فلترة حركات اللاعب نفسه فقط
+        // gam بيرجع حركات كل الألاينس — لازم نتأكد إن الحركة بتاعتنا
+        // UM.L.ID محلي لكل لاعب، فلازم نفلتر بـ player ID (SA[4]/TA[4])
+        if (myPid == null || myPid <= 0) continue;
+        final sourcePid = sa != null && sa.length > 4 ? _asInt(sa[4]) : 0;
+        final targetPid = ta != null && ta.length > 4 ? _asInt(ta[4]) : 0;
+        final isOurs = movType == 2
+            ? targetPid == myPid    // return: إحنا الوجهة
+            : sourcePid == myPid;   // attack/station: إحنا المصدر
+        if (!isOurs) continue;
 
         // تجاهل حركة اللورد "الوهمية"
         if (lid == 0 && sa != null && sa.length > 4 && myPid != null) {
@@ -96,10 +106,8 @@ class CommandersService {
 
         if (isDone) continue;
 
-
         final targetX = ta != null && ta.length > 1 ? _asInt(ta[1]) : 0;
         final targetY = ta != null && ta.length > 2 ? _asInt(ta[2]) : 0;
-        final targetPid = ta != null && ta.length > 4 ? _asInt(ta[4]) : 0;
 
         String targetName = ta != null && ta.length > 10
             ? (_asString(ta[10]) ?? '')
