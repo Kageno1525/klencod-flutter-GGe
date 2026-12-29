@@ -45,10 +45,49 @@ class _SmuggleScreenState extends State<SmuggleScreen> {
   String _memberSort = 'default';
   String? _error;
 
+  // ✅ FIX: polling دوري للقواد (نفس منطق commanders_screen)
+  Timer? _commandersPoll;
+  int _pollCount = 0;
+  bool _pollRunning = false;
+  static const int _kPollInterval = 5;
+
   @override
   void initState() {
     super.initState();
     _loadAll();
+    _startCommandersPoll();
+  }
+
+  // ✅ polling كل 5 ثواني — عشان نكتشف القواد اللي بقوا مشغولين
+  void _startCommandersPoll() {
+    _commandersPoll?.cancel();
+    _commandersPoll = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      _pollCount++;
+      if (_pollCount >= _kPollInterval && !_pollRunning) {
+        _pollCount = 0;
+        _pollRunning = true;
+        _loadCommandersSilent().whenComplete(() => _pollRunning = false);
+      }
+    });
+  }
+
+  Future<void> _loadCommandersSilent() async {
+    try {
+      final cmds = await widget.client.getCommanders();
+      if (!mounted) return;
+      setState(() {
+        _commanders = cmds;
+        // تحديث _selectedLord لو بقى مشغول
+        if (_selectedLord != null) {
+          final current = cmds.firstWhere(
+            (c) => c.lord.id == _selectedLord!.id,
+            orElse: () => CommanderInfo(lord: _selectedLord!),
+          );
+          if (current.isBusy) _selectedLord = null;
+        }
+      });
+    } catch (_) {}
   }
 
   Future<void> _loadAll() async {
@@ -129,17 +168,17 @@ class _SmuggleScreenState extends State<SmuggleScreen> {
   }
 
   bool _isSendableForSmuggle(CastleUnit u) {
-  final info = u.info;
-  if (info == null) return false;
-  if (!u.isCombat) return false;
-  final type = info.type ?? '';
-  if (type.contains('Wall') ||
-      type.contains('Gate') ||
-      type.contains('Moat')) {
-    return false;
+    final info = u.info;
+    if (info == null) return false;
+    if (!u.isCombat) return false;
+    final type = info.type ?? '';
+    if (type.contains('Wall') ||
+        type.contains('Gate') ||
+        type.contains('Moat')) {
+      return false;
+    }
+    return true;
   }
-  return true;
-}
 
   Future<void> _loadUnits() async {
     if (_source == null) return;
@@ -329,7 +368,12 @@ class _SmuggleScreenState extends State<SmuggleScreen> {
         _units.removeWhere((u) => u.amount <= 0);
         _clearAllUnits();
       });
-      _loadCommanders();
+
+      // ✅ FIX: ننتظر 800ms عشان الخادم يسجل الحركة في gam
+      // + await _loadCommanders عشان نضمن إن القائد المختار يتحدث
+      await Future.delayed(const Duration(milliseconds: 800));
+      if (!mounted) return;
+      await _loadCommanders();
     } else {
       String errMsg = result.error ?? 'Unknown';
       if (errMsg == 'ALL_LORDS_BUSY') {
@@ -370,6 +414,7 @@ class _SmuggleScreenState extends State<SmuggleScreen> {
 
   @override
   void dispose() {
+    _commandersPoll?.cancel(); // ✅ FIX: أوقف الـ polling
     for (final c in _amtCtrl.values) c.dispose();
     _timeCtrl.dispose();
     super.dispose();

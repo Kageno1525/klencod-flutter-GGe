@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:gge/gge_client.dart';
 import 'package:gge/l10n/strings.dart';
+import 'package:gge/main.dart' show routeObserver;
 import 'package:gge/models.dart';
 import 'package:gge/theme.dart';
 import 'package:gge/widgets/animated_widgets.dart';
@@ -14,7 +15,7 @@ class CommandersScreen extends StatefulWidget {
   State<CommandersScreen> createState() => _CommandersScreenState();
 }
 
-class _CommandersScreenState extends State<CommandersScreen> {
+class _CommandersScreenState extends State<CommandersScreen> with RouteAware {
   List<CommanderInfo> _commanders = [];
   bool _loading = true;
   Timer? _timer;
@@ -36,6 +37,26 @@ class _CommandersScreenState extends State<CommandersScreen> {
   void initState() {
     super.initState();
     _loadCommanders();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != null) routeObserver.subscribe(this, route);
+  }
+
+  @override
+  void didPopNext() {
+    // ✅ اتنادى لما ترجع للشاشة (من smuggle_screen مثلاً)
+    _loadCommanders(silent: true);
+  }
+
+  @override
+  void dispose() {
+    routeObserver.unsubscribe(this);
+    _timer?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadCommanders({bool silent = false}) async {
@@ -265,12 +286,6 @@ class _CommandersScreenState extends State<CommandersScreen> {
         backgroundColor: color,
         behavior: SnackBarBehavior.floating,
       ));
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
   }
 
   @override
