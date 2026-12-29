@@ -17,6 +17,7 @@ class FirePeaksTower {
   final double distanceFromSource;
   final int sourceAreaId;
   final String sourceName;
+  final bool verified;
   DateTime? lastSpyAt;
 
   FirePeaksTower({
@@ -24,18 +25,25 @@ class FirePeaksTower {
     required this.as, required this.rs, required this.field4,
     required this.distanceFromSource,
     required this.sourceAreaId, required this.sourceName,
+    this.verified = false,
     this.lastSpyAt,
   });
 
-  bool get isDead => rs > 0 && rs < 100000;
+  bool get isDead => verified && rs > 0 && rs < 100000;
   bool get isAlive => !isDead;
+  bool get isTower => verified && as > 0;
   String get key => '$x,$y,$kid';
   String get coordsLabel => '($x,$y)';
 
-  FirePeaksTower copyWith({DateTime? lastSpyAt}) => FirePeaksTower(
-        x: x, y: y, kid: kid, as: as, rs: rs, field4: field4,
+  FirePeaksTower copyWith({
+    int? as, int? rs, int? field4,
+    bool? verified, DateTime? lastSpyAt,
+  }) => FirePeaksTower(
+        x: x, y: y, kid: kid,
+        as: as ?? this.as, rs: rs ?? this.rs, field4: field4 ?? this.field4,
         distanceFromSource: distanceFromSource,
         sourceAreaId: sourceAreaId, sourceName: sourceName,
+        verified: verified ?? this.verified,
         lastSpyAt: lastSpyAt ?? this.lastSpyAt,
       );
 }
@@ -167,9 +175,7 @@ class FirePeaksAttackService {
 
   Future<void> _ensureKingdom(int kid) async {
     if (_currentKid == kid && _lastJcaAt != null &&
-        DateTime.now().difference(_lastJcaAt!).inMinutes < 5) {
-      return;
-    }
+        DateTime.now().difference(_lastJcaAt!).inMinutes < 5) return;
     try {
       TrafficLog.add('ST', '[FP] jca → KID=$kid');
       final r = await conn.sendXtAndWait('jca',
@@ -184,7 +190,7 @@ class FirePeaksAttackService {
   }
 
   // ═══════════════════════════════════════════════════════════
-  //  SCAN — gaa + adi probe (بدل ssi!)
+  //  SCAN — gaa فقط (كل type 2 في المنطقة)
   // ═══════════════════════════════════════════════════════════
   Future<List<FirePeaksTower>> scanArea({
     required OwnedCastle source,
@@ -219,8 +225,7 @@ class FirePeaksAttackService {
     TrafficLog.add('ST',
         '[FP-Scan] source=($cx,$cy) KID=${source.kingdomId} radius=$radiusTiles chunks=${chunks.length}');
 
-    // ─── Phase 1: gaa → candidates ─────────
-    final candidates = <List<int>>[];
+    final found = <FirePeaksTower>[];
     final seen = <String>{};
     int doneChunks = 0;
 
@@ -239,73 +244,49 @@ class FirePeaksAttackService {
             final key = '$x,$y';
             if (seen.contains(key)) continue;
             seen.add(key);
-            candidates.add([x, y]);
+            final dx = x - cx, dy = y - cy;
+            found.add(FirePeaksTower(
+              x: x, y: y, kid: source.kingdomId,
+              as: -1, rs: -1, field4: 0,
+              distanceFromSource: sqrt(dx * dx + dy * dy),
+              sourceAreaId: source.areaId,
+              sourceName: source.displayName,
+              verified: false,
+            ));
           }
         }
       } catch (e) {
-        TrafficLog.add('ER', '[FP-Scan] gaa chunk error: $e');
+        TrafficLog.add('ER', '[FP-Scan] chunk error: $e');
       }
       doneChunks++;
-      onProgress?.call(doneChunks, chunks.length + candidates.length);
+      onProgress?.call(doneChunks, chunks.length);
       if (doneChunks < chunks.length) {
         await Future.delayed(Duration(milliseconds: 600 + Random().nextInt(300)));
       }
     }
 
-    TrafficLog.add('ST', '[FP-Scan] Phase1: ${candidates.length} candidates');
-    if (candidates.isEmpty) return [];
-
-    // ─── Phase 2: adi probe (بيرد على كل tile — فاضي أو برج) ─
-    final towers = <FirePeaksTower>[];
-    int hits = 0, misses = 0;
-    const batchSize = 5;
-
-    for (int i = 0; i < candidates.length; i += batchSize) {
-      final batch = candidates.skip(i).take(batchSize).toList();
-      final results = await Future.wait(
-        batch.map((c) => _adiProbe(cx, cy, c[0], c[1], source.kingdomId)),
-      );
-
-      for (int j = 0; j < results.length; j++) {
-        final info = results[j];
-        if (info == null) { misses++; continue; }
-        final c = batch[j];
-        final asVal = info['as'] ?? 0;
-        if (asVal <= 0) { misses++; continue; }
-        hits++;
-        final dx = c[0] - cx, dy = c[1] - cy;
-        towers.add(FirePeaksTower(
-          x: c[0], y: c[1], kid: source.kingdomId,
-          as: asVal,
-          rs: info['rs'] ?? 0,
-          field4: info['field4'] ?? 0,
-          distanceFromSource: sqrt(dx * dx + dy * dy),
-          sourceAreaId: source.areaId,
-          sourceName: source.displayName,
-        ));
-      }
-
-      final done = chunks.length + (i + batchSize < candidates.length
-          ? i + batchSize
-          : candidates.length);
-      onProgress?.call(done, chunks.length + candidates.length);
-      if (i + batchSize < candidates.length) {
-        await Future.delayed(const Duration(milliseconds: 150));
-      }
-    }
-
-    towers.sort((a, b) => a.distanceFromSource.compareTo(b.distanceFromSource));
-    TrafficLog.add('ST',
-        '[FP-Scan] DONE: towers=${towers.length} hits=$hits misses=$misses');
-    return towers;
+    found.sort((a, b) => a.distanceFromSource.compareTo(b.distanceFromSource));
+    TrafficLog.add('ST', '[FP-Scan] DONE: ${found.length} tiles (type-2)');
+    return found;
   }
 
-  /// ⚡ adi — بيرد على أي tile (فاضي أو برج)
-  Future<Map<String, int>?> _adiProbe(
-      int sx, int sy, int tx, int ty, int kid) async {
+  // ═══════════════════════════════════════════════════════════
+  //  VERIFY — adi probe على tile واحد
+  // ═══════════════════════════════════════════════════════════
+  Future<FirePeaksTower?> verifyTower({
+    required FirePeaksTower tower,
+    required OwnedCastle source,
+  }) async {
+    await _ensureKingdom(tower.kid);
+    TrafficLog.add('ST', '[FP-Verify] (${tower.x},${tower.y}) → adi...');
+
     try {
       final resp = await conn.sendXtAndWait('adi',
-        jsonEncode({'SX': sx, 'SY': sy, 'TX': tx, 'TY': ty, 'KID': kid}),
+        jsonEncode({
+          'SX': source.x, 'SY': source.y,
+          'TX': tower.x, 'TY': tower.y,
+          'KID': tower.kid,
+        }),
         responseCmd: 'adi', timeoutMs: 8000, isAction: false,
         predicate: (m) {
           if (m.payload == null) return false;
@@ -317,41 +298,60 @@ class FirePeaksAttackService {
               final first = ai[0];
               final entry = first is List ? first : ai;
               if (entry.length >= 3) {
-                return (entry[1] as num?)?.toInt() == tx &&
-                       (entry[2] as num?)?.toInt() == ty;
+                return (entry[1] as num?)?.toInt() == tower.x &&
+                       (entry[2] as num?)?.toInt() == tower.y;
               }
             }
             return false;
           } catch (_) { return false; }
         },
       );
-      if (resp.resultCode != 0 || resp.payload == null) return null;
+
+      TrafficLog.add('ST', '[FP-Verify] adi result=${resp.resultCode}');
+
+      if (resp.resultCode != 0 || resp.payload == null) {
+        TrafficLog.add('ER', '[FP-Verify] adi failed: ${resp.resultCode}');
+        return null;
+      }
+
       final data = jsonDecode(resp.payload!) as Map<String, dynamic>;
       final gaa = data['gaa'] as Map?;
       final ai = gaa?['AI'];
-      if (ai == null || ai is! List || ai.isEmpty) return null;
+      if (ai == null || ai is! List || ai.isEmpty) {
+        TrafficLog.add('ST', '[FP-Verify] no AI in adi response');
+        return null;
+      }
 
       final first = ai[0];
       final List entry = first is List ? first : ai;
-      if (entry.length < 7) return null;
-      final asVal = _asInt(entry[3]);
-      if (asVal <= 0) return null;
+      if (entry.length < 7) {
+        TrafficLog.add('ER', '[FP-Verify] AI entry too short: ${entry.length}');
+        return null;
+      }
 
+      final asVal = _asInt(entry[3]);
+      final rsVal = _asInt(entry[5]);
+      final f4Val = _asInt(entry[4]);
       TrafficLog.add('ST',
-          '[FP-ADI] ($tx,$ty) ✅ AS=$asVal RS=${_asInt(entry[5])}');
-      return {
-        'as': asVal,
-        'rs': _asInt(entry[5]),
-        'field4': _asInt(entry[4]),
-      };
+          '[FP-Verify] (${tower.x},${tower.y}) AS=$asVal RS=$rsVal');
+
+      if (asVal <= 0) {
+        TrafficLog.add('ST', '[FP-Verify] tile is EMPTY (AS=$asVal)');
+        return null;
+      }
+
+      TrafficLog.add('ST', '[FP-Verify] ✅ TOWER CONFIRMED AS=$asVal');
+      return tower.copyWith(
+        as: asVal, rs: rsVal, field4: f4Val, verified: true,
+      );
     } catch (e) {
-      TrafficLog.add('ER', '[FP-ADI] ($tx,$ty) err: $e');
+      TrafficLog.add('ER', '[FP-Verify] exception: $e');
       return null;
     }
   }
 
   // ═══════════════════════════════════════════════════════════
-  //  AUTO SPY (ssi → csm → wait → ssu) — يفضل زي ما هو
+  //  AUTO SPY
   // ═══════════════════════════════════════════════════════════
   Future<FpSpyResult> autoSpy({
     required FirePeaksTower target,

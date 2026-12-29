@@ -31,6 +31,7 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
   bool _scanning = false;
   int _scanDone = 0, _scanTotal = 0;
   bool _loading = true;
+  final Set<String> _verifyingKeys = {};
 
   @override
   void initState() {
@@ -68,7 +69,13 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
   Future<void> _scan() async {
     if (_source == null) { _snack('اختر قلعة مصدر أولاً', AppTheme.red); return; }
     if (_scanning) return;
-    setState(() { _scanning = true; _towersFound = []; _scanDone = 0; _scanTotal = 0; });
+    setState(() {
+      _scanning = true;
+      _towersFound = [];
+      _scanDone = 0;
+      _scanTotal = 0;
+      _verifyingKeys.clear();
+    });
     try {
       final found = await _svc.scanArea(
         source: _source!, radiusTiles: _settings.radiusTiles,
@@ -76,7 +83,9 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
       );
       if (!mounted) return;
       setState(() { _towersFound = found; _scanning = false; });
-      _snack(found.isEmpty ? 'مفيش أبراج في النطاق ده' : 'تم العثور على ${found.length} برج',
+      _snack(found.isEmpty
+              ? 'مفيش tiles في النطاق ده'
+              : 'تم العثور على ${found.length} tile (دوس على أي واحد للتحقق)',
           found.isEmpty ? AppTheme.orange : AppTheme.green);
     } catch (e) {
       if (!mounted) return;
@@ -85,8 +94,55 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
     }
   }
 
-  Future<void> _openTower(FirePeaksTower tower) async {
+  Future<void> _openTower(FirePeaksTower tile) async {
     if (_source == null) return;
+    final key = tile.key;
+
+    // لو verified بالفعل → افتح مباشرة
+    if (tile.verified && tile.isTower) {
+      await _showTowerSheet(tile);
+      return;
+    }
+
+    // لو verified وفاضي → متعملش حاجة
+    if (tile.verified && !tile.isTower) {
+      _snack('الـ tile ده فاضي', AppTheme.orange);
+      return;
+    }
+
+    // ⏳ verify
+    if (_verifyingKeys.contains(key)) return;
+    setState(() => _verifyingKeys.add(key));
+    _snack('⏳ جاري التحقق من ${tile.coordsLabel}...', kFpOrange);
+
+    final verified = await _svc.verifyTower(tower: tile, source: _source!);
+    if (!mounted) return;
+    setState(() => _verifyingKeys.remove(key));
+
+    if (verified == null) {
+      // فاضي
+      setState(() {
+        final idx = _towersFound.indexWhere(
+            (t) => t.x == tile.x && t.y == tile.y && t.kid == tile.kid);
+        if (idx >= 0) {
+          _towersFound[idx] = _towersFound[idx].copyWith(verified: true);
+        }
+      });
+      _snack('🚫 ${tile.coordsLabel} فاضي — مش برج', AppTheme.orange);
+      return;
+    }
+
+    // ✅ برج مؤكد
+    setState(() {
+      final idx = _towersFound.indexWhere(
+          (t) => t.x == tile.x && t.y == tile.y && t.kid == tile.kid);
+      if (idx >= 0) _towersFound[idx] = verified;
+    });
+
+    await _showTowerSheet(verified);
+  }
+
+  Future<void> _showTowerSheet(FirePeaksTower tower) async {
     await showModalBottomSheet<bool>(
       context: context, isScrollControlled: true, backgroundColor: Colors.transparent,
       builder: (_) => _FirePeaksTowerSheet(
@@ -137,7 +193,7 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
                             padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
                             itemCount: _towersFound.length,
                             itemBuilder: (_, i) => FadeSlideIn(
-                              delay: Duration(milliseconds: 30 + i * 30),
+                              delay: Duration(milliseconds: 30 + (i % 15) * 30),
                               child: _towerCard(_towersFound[i]),
                             ),
                           ),
@@ -165,6 +221,7 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
   }
 
   Widget _header() {
+    final verifiedCount = _towersFound.where((t) => t.isTower).length;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
       child: Row(
@@ -179,7 +236,8 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800,
                         color: AppTheme.textColor(context), letterSpacing: -0.3,
                         decoration: TextDecoration.none)),
-                Text('${_towersFound.length} برج',
+                Text(
+                    '${_towersFound.length} tile · $verifiedCount برج',
                     style: TextStyle(fontSize: 11, color: AppTheme.subTextColor(context),
                         decoration: TextDecoration.none)),
               ],
@@ -218,7 +276,13 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
                       .toList(),
                   onChanged: (v) {
                     if (v == null) return;
-                    setState(() { _source = v; _settings.sourceAreaId = v.areaId; _settings.save(); });
+                    setState(() {
+                      _source = v;
+                      _settings.sourceAreaId = v.areaId;
+                      _settings.save();
+                      _towersFound = [];
+                      _verifyingKeys.clear();
+                    });
                   },
                 ),
               ),
@@ -284,7 +348,7 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
                 border: Border.all(color: kFpOrange.withOpacity(0.3))),
               child: Icon(Icons.local_fire_department_rounded, size: 48, color: kFpOrange.withOpacity(0.7))),
             const SizedBox(height: 16),
-            Text('مفيش أبراج لسه',
+            Text('مفيش tiles لسه',
                 style: TextStyle(color: AppTheme.textColor(context),
                     fontSize: 14, fontWeight: FontWeight.bold, decoration: TextDecoration.none)),
             const SizedBox(height: 4),
@@ -299,20 +363,35 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
   }
 
   Widget _towerCard(FirePeaksTower t) {
-    final dead = t.isDead;
+    final isVerifying = _verifyingKeys.contains(t.key);
+    final isVerifiedTower = t.isTower;
+    final isVerifiedEmpty = t.verified && !t.isTower;
+    final isUnverified = !t.verified;
+
+    final borderColor = isVerifiedTower
+        ? Colors.red.withOpacity(0.6)
+        : isVerifiedEmpty
+            ? Colors.grey.withOpacity(0.3)
+            : kFpOrange.withOpacity(0.3);
+    final bgColor = isVerifiedTower
+        ? Colors.red.withOpacity(0.08)
+        : isVerifiedEmpty
+            ? Colors.grey.withOpacity(0.05)
+            : AppTheme.isDark(context)
+                ? Colors.white.withOpacity(0.04)
+                : Colors.black.withOpacity(0.03);
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: GestureDetector(
-        onTap: dead ? null : () => _openTower(t),
+        onTap: isVerifying || isVerifiedEmpty ? null : () => _openTower(t),
         child: Opacity(
-          opacity: dead ? 0.55 : 1.0,
+          opacity: isVerifiedEmpty ? 0.55 : 1.0,
           child: Container(
             decoration: BoxDecoration(
-              color: AppTheme.isDark(context) ? Colors.white.withOpacity(0.04) : Colors.black.withOpacity(0.03),
+              color: bgColor,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: dead ? Colors.grey.withOpacity(0.4) : kFpOrange.withOpacity(0.25),
-                width: 1.2),
+              border: Border.all(color: borderColor, width: isVerifiedTower ? 2.0 : 1.2),
             ),
             padding: const EdgeInsets.all(12),
             child: Row(
@@ -320,12 +399,28 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
                 Container(
                   width: 46, height: 46,
                   decoration: BoxDecoration(
-                    color: dead ? Colors.grey.withOpacity(0.15) : kFpOrange.withOpacity(0.15),
+                    color: isVerifiedTower
+                        ? Colors.red.withOpacity(0.15)
+                        : isVerifiedEmpty
+                            ? Colors.grey.withOpacity(0.15)
+                            : kFpOrange.withOpacity(0.15),
                     borderRadius: BorderRadius.circular(12)),
-                  child: Icon(
-                    // ✅ FIX: skull_rounded → dangerous_rounded
-                    dead ? Icons.dangerous_rounded : Icons.local_fire_department_rounded,
-                    color: dead ? Colors.grey : kFpOrange, size: 22),
+                  child: isVerifying
+                      ? const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: CircularProgressIndicator(strokeWidth: 2, color: kFpOrange))
+                      : Icon(
+                          isVerifiedTower
+                              ? Icons.local_fire_department_rounded
+                              : isVerifiedEmpty
+                                  ? Icons.block_rounded
+                                  : Icons.help_outline_rounded,
+                          color: isVerifiedTower
+                              ? Colors.red
+                              : isVerifiedEmpty
+                                  ? Colors.grey
+                                  : kFpOrange,
+                          size: 22),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -339,10 +434,14 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
                                   fontWeight: FontWeight.bold, fontSize: 15,
                                   decoration: TextDecoration.none)),
                           const SizedBox(width: 6),
-                          if (dead)
-                            _badge('DEAD', Colors.red)
+                          if (isVerifying)
+                            _badge('جاري التحقق', kFpOrange)
+                          else if (isVerifiedTower)
+                            _badge('🏰 AS ${t.as}', Colors.red)
+                          else if (isVerifiedEmpty)
+                            _badge('فاضي', Colors.grey)
                           else
-                            _badge('AS ${t.as}', kFpGold),
+                            _badge('؟', kFpOrange),
                         ],
                       ),
                       const SizedBox(height: 4),
@@ -354,20 +453,31 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
                           Text('${t.distanceFromSource.toStringAsFixed(0)} tile',
                               style: TextStyle(color: AppTheme.subTextColor(context),
                                   fontSize: 10.5, decoration: TextDecoration.none)),
-                          const SizedBox(width: 10),
-                          Icon(Icons.shield_rounded, size: 11,
-                              color: AppTheme.subTextColor(context)),
-                          const SizedBox(width: 3),
-                          Text('RS ${t.rs}',
-                              style: TextStyle(color: AppTheme.subTextColor(context),
-                                  fontSize: 10.5, decoration: TextDecoration.none)),
+                          if (isUnverified && !isVerifying) ...[
+                            const SizedBox(width: 10),
+                            Text('دوس للتحقق',
+                                style: TextStyle(color: kFpOrange,
+                                    fontSize: 10.5, fontWeight: FontWeight.bold,
+                                    decoration: TextDecoration.none)),
+                          ],
+                          if (isVerifiedTower) ...[
+                            const SizedBox(width: 10),
+                            Text('RS ${t.rs}',
+                                style: TextStyle(color: AppTheme.subTextColor(context),
+                                    fontSize: 10.5, decoration: TextDecoration.none)),
+                          ],
                         ],
                       ),
                     ],
                   ),
                 ),
-                Icon(Icons.chevron_right_rounded,
-                    color: dead ? Colors.grey : AppTheme.subTextColor(context)),
+                if (isVerifiedTower && !isVerifying)
+                  const Icon(Icons.chevron_right_rounded, color: Colors.red)
+                else if (isVerifying)
+                  const SizedBox(width: 20, height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: kFpOrange))
+                else if (!isVerifiedEmpty)
+                  Icon(Icons.chevron_right_rounded, color: AppTheme.subTextColor(context)),
               ],
             ),
           ),
@@ -1075,8 +1185,7 @@ class _MyUnitsSheet extends StatelessWidget {
                   : ListView.builder(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
                       itemCount: units.length,
-                      // ✅ FIX: pass context
-                      itemBuilder: (ctx, i) => _myUnitRow(ctx, units[i]),
+                      itemBuilder: (_, i) => _myUnitRow(units[i]),
                     ),
             ),
           ],
@@ -1085,8 +1194,7 @@ class _MyUnitsSheet extends StatelessWidget {
     );
   }
 
-  // ✅ FIX: accept BuildContext
-  Widget _myUnitRow(BuildContext context, CastleUnit u) {
+  Widget _myUnitRow(CastleUnit u) {
     final l = leftAmt[u.wodId] ?? 0, m = middleAmt[u.wodId] ?? 0, r = rightAmt[u.wodId] ?? 0;
     final used = l + m + r;
     final roleColor = u.info?.role == 'ranged' ? kFpRanged : kFpMelee;
