@@ -15,6 +15,7 @@ const int kFirePeaksMaxTotal = 168;
 const int kFirePeaksRadiusMin = 5;
 const int kFirePeaksRadiusMax = 100;
 const int kFirePeaksRadiusStep = 5;
+const int kFirePeaksMaxChunks = 150; // ⭐ رفعنا من 40 لـ 150
 
 // ═══════════════════════════════════════════════════════════
 //  MODELS
@@ -154,7 +155,7 @@ class FpSettings {
     this.spyAccuracy = 94.5,
     this.maxRetries = 3,
     this.retryDecrease = 0.95,
-    this.radiusTiles = 5,
+    this.radiusTiles = 65, // ⭐ default جديد - كافي للوصول لأغلب الأبراج
     this.sourceAreaId = 0,
   });
 
@@ -170,7 +171,7 @@ class FpSettings {
       spyAccuracy: p.getDouble(_kAccuracy) ?? 94.5,
       maxRetries: p.getInt(_kRetries) ?? 3,
       retryDecrease: p.getDouble(_kDecrease) ?? 0.95,
-      radiusTiles: (p.getInt(_kRadius) ?? 5)
+      radiusTiles: (p.getInt(_kRadius) ?? 65)
           .clamp(kFirePeaksRadiusMin, kFirePeaksRadiusMax),
       sourceAreaId: p.getInt(_kSource) ?? 0,
     );
@@ -186,16 +187,16 @@ class FpSettings {
   }
 }
 
-// ═══════════════════════════════════════════════════════════
-//  SERVICE
-// ═══════════════════════════════════════════════════════════
-
 class _SsiResult {
   final int scouts;
   final int as;
   final int rs;
   _SsiResult({required this.scouts, required this.as, required this.rs});
 }
+
+// ═══════════════════════════════════════════════════════════
+//  SERVICE
+// ═══════════════════════════════════════════════════════════
 
 class FirePeaksAttackService {
   final GgeClient conn;
@@ -204,7 +205,6 @@ class FirePeaksAttackService {
   int? _currentKid;
   DateTime? _lastJcaAt;
 
-  // ── Kingdom switch ────────────────────────────────────────
   Future<void> _ensureKingdom(int kid) async {
     if (_currentKid == kid && _lastJcaAt != null &&
         DateTime.now().difference(_lastJcaAt!).inMinutes < 5) return;
@@ -218,12 +218,17 @@ class FirePeaksAttackService {
     } catch (_) {}
   }
 
-  // ── Scan ──────────────────────────────────────────────────
+  // ⭐ إصلاح رئيسي: كل type 2 = tower محتمل (زي الصحراء)
+  // ⭐ limit = 150 (يدعم R=65 كامل)
   Future<List<FirePeaksTower>> scanArea({
     required OwnedCastle source,
     required int radiusTiles,
     void Function(int done, int total)? onProgress,
   }) async {
+    TrafficLog.add('ST',
+        '[FP-SCAN] ▶ KID=${source.kingdomId} area=${source.areaId} '
+        '(${source.x},${source.y}) R=$radiusTiles');
+
     await _ensureKingdom(source.kingdomId);
 
     final cx = source.x, cy = source.y;
@@ -247,7 +252,13 @@ class FirePeaksAttackService {
         ]);
       }
     }
-    if (chunks.length > 40) chunks.removeRange(40, chunks.length);
+    if (chunks.length > kFirePeaksMaxChunks) {
+      chunks.removeRange(kFirePeaksMaxChunks, chunks.length);
+    }
+
+    TrafficLog.add('ST',
+        '[FP-SCAN] chunks=${chunks.length} '
+        'from=($startX,$startY) to=($endX,$endY)');
 
     final found = <FirePeaksTower>[];
     final seen = <String>{};
@@ -278,9 +289,6 @@ class FirePeaksAttackService {
               final asVal = entry.length > 3 ? _asInt(entry[3]) : 0;
               final rsVal = entry.length > 5 ? _asInt(entry[5]) : 0;
 
-              // Filter: AS == -1 means empty; skip
-              if (asVal == -1) continue;
-
               final key = '$x,$y';
               if (seen.contains(key)) continue;
               seen.add(key);
@@ -307,10 +315,10 @@ class FirePeaksAttackService {
       }
     }
 
+    TrafficLog.add('ST', '[FP-SCAN] ✅ done found=${found.length} tiles');
     return found;
   }
 
-  // ── Verify ────────────────────────────────────────────────
   Future<FirePeaksTower?> verifyTower({
     required FirePeaksTower tower,
     required OwnedCastle source,
@@ -318,11 +326,10 @@ class FirePeaksAttackService {
     await _ensureKingdom(tower.kid);
     final ssi = await _ssi(tower);
     if (ssi == null) return null;
-    if (ssi.as == -1) return null; // empty
+    if (ssi.as == -1) return null;
     return tower.copyWith(verified: true, as: ssi.as, rs: ssi.rs);
   }
 
-  // ── ssi helper ────────────────────────────────────────────
   Future<_SsiResult?> _ssi(FirePeaksTower target) async {
     try {
       final resp = await conn.sendXtAndWait(
@@ -361,7 +368,6 @@ class FirePeaksAttackService {
     }
   }
 
-  // ── csm helper ────────────────────────────────────────────
   Future<bool> _csm({
     required FirePeaksTower target,
     required OwnedCastle source,
@@ -396,7 +402,6 @@ class FirePeaksAttackService {
     }
   }
 
-  // ── ssu helper ────────────────────────────────────────────
   Future<FpSpyReport?> _ssu(
     FirePeaksTower target,
     Map<int, UnitCatalogEntry> catalog,
@@ -431,7 +436,6 @@ class FirePeaksAttackService {
   ) {
     try {
       final data = jsonDecode(payload) as Map<String, dynamic>;
-
       final ai = data['AI'] as Map?;
       if (ai == null) return null;
 
@@ -451,7 +455,6 @@ class FirePeaksAttackService {
           right.totalUnits + courtyard.totalUnits;
       if (total == 0) return null;
 
-      // Wall / gate / moat / tower levels from B.E
       int wall = 0, gate = 0, moat = 0, towerLv = 0;
       final b = data['B'] as Map?;
       final e = b?['E'] as List?;
@@ -492,7 +495,7 @@ class FirePeaksAttackService {
         final wodId = _asInt(entry[0]);
         final count = _asInt(entry[1]);
         if (wodId <= 0 || count <= 0) continue;
-        if (count <= 5) continue; // equipment — skip
+        if (count <= 5) continue;
         units.add(FpSpyUnit(
           wodId: wodId, amount: count, info: catalog[wodId],
         ));
@@ -501,7 +504,6 @@ class FirePeaksAttackService {
     return FpWing(units: units);
   }
 
-  // ── Auto Spy ──────────────────────────────────────────────
   Future<FpSpyResult> autoSpy({
     required FirePeaksTower target,
     required OwnedCastle source,
@@ -561,7 +563,6 @@ class FirePeaksAttackService {
     return FpSpyResult.fail(lastError ?? 'max retries exceeded');
   }
 
-  // ── Suggest Counter ───────────────────────────────────────
   FpCounterSuggestion suggestCounter({
     required FpSpyReport report,
     required List<CastleUnit> available,
@@ -625,7 +626,6 @@ class FirePeaksAttackService {
     );
   }
 
-  // ── Attack ────────────────────────────────────────────────
   Future<FpAttackResult> attack({
     required FirePeaksTower target,
     required OwnedCastle source,
@@ -712,7 +712,6 @@ class FirePeaksAttackService {
     }
   }
 
-  // ── Helpers ───────────────────────────────────────────────
   List<List<int>> _fillUnits(List<List<int>> units, int count) {
     final valid = units
         .where((u) => u.length >= 2 && u[0] > 0 && u[1] > 0)
