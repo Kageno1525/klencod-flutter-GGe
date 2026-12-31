@@ -15,7 +15,8 @@ const int kFirePeaksMaxTotal = 168;
 const int kFirePeaksRadiusMin = 5;
 const int kFirePeaksRadiusMax = 100;
 const int kFirePeaksRadiusStep = 5;
-const int kFirePeaksMaxChunks = 150; // ⭐ رفعنا من 40 لـ 150
+const int kFirePeaksMaxChunks = 150;
+const int kFirePeaksSsiTimeoutMs = 5000; // ⭐ جديد
 
 // ═══════════════════════════════════════════════════════════
 //  MODELS
@@ -155,7 +156,7 @@ class FpSettings {
     this.spyAccuracy = 94.5,
     this.maxRetries = 3,
     this.retryDecrease = 0.95,
-    this.radiusTiles = 65, // ⭐ default جديد - كافي للوصول لأغلب الأبراج
+    this.radiusTiles = 65,
     this.sourceAreaId = 0,
   });
 
@@ -218,8 +219,8 @@ class FirePeaksAttackService {
     } catch (_) {}
   }
 
-  // ⭐ إصلاح رئيسي: كل type 2 = tower محتمل (زي الصحراء)
-  // ⭐ limit = 150 (يدعم R=65 كامل)
+  // ⭐ scanArea: فلتر AS==-1 بس (مش AS<0 كلها)
+  // ⭐ limit = 150
   Future<List<FirePeaksTower>> scanArea({
     required OwnedCastle source,
     required int radiusTiles,
@@ -263,6 +264,8 @@ class FirePeaksAttackService {
     final found = <FirePeaksTower>[];
     final seen = <String>{};
     int done = 0;
+    int skippedEmpty = 0;
+    int totalType2 = 0;
 
     for (final chunk in chunks) {
       try {
@@ -283,11 +286,18 @@ class FirePeaksAttackService {
             for (final entry in ai) {
               if (entry is! List || entry.length < 3) continue;
               if (_asInt(entry[0]) != 2) continue;
+              totalType2++;
 
               final x = _asInt(entry[1]);
               final y = _asInt(entry[2]);
               final asVal = entry.length > 3 ? _asInt(entry[3]) : 0;
               final rsVal = entry.length > 5 ? _asInt(entry[5]) : 0;
+
+              // ⭐ رجّعنا الفلتر بس لـ AS==-1 (فاضي حقيقي)
+              if (asVal == -1) {
+                skippedEmpty++;
+                continue;
+              }
 
               final key = '$x,$y';
               if (seen.contains(key)) continue;
@@ -315,27 +325,45 @@ class FirePeaksAttackService {
       }
     }
 
-    TrafficLog.add('ST', '[FP-SCAN] ✅ done found=${found.length} tiles');
+    TrafficLog.add('ST',
+        '[FP-SCAN] ✅ done found=${found.length} '
+        '(type2=$totalType2, skippedEmpty=$skippedEmpty)');
     return found;
   }
 
+  // ⭐ verifyTower: لو ssi فشل (timeout/network) - اعتمد على gaa
   Future<FirePeaksTower?> verifyTower({
     required FirePeaksTower tower,
     required OwnedCastle source,
   }) async {
     await _ensureKingdom(tower.kid);
     final ssi = await _ssi(tower);
-    if (ssi == null) return null;
+
+    // لو ssi فشل (timeout/network) - trust gaa
+    if (ssi == null) {
+      TrafficLog.add('ST',
+          '[FP-VERIFY] ssi failed for ${tower.coordsLabel} (timeout/network), '
+          'trust gaa AS=${tower.as}');
+      if (tower.as >= 0) {
+        return tower.copyWith(verified: true);
+      }
+      return null;
+    }
+
+    // ssi نجح - لو AS=-1 يبقى فاضي مؤكد
     if (ssi.as == -1) return null;
     return tower.copyWith(verified: true, as: ssi.as, rs: ssi.rs);
   }
 
+  // ⭐ _ssi: timeout 5s (بدل 15s) - أسرع
   Future<_SsiResult?> _ssi(FirePeaksTower target) async {
     try {
       final resp = await conn.sendXtAndWait(
         'ssi',
         jsonEncode({'TX': target.x, 'TY': target.y, 'KID': target.kid}),
-        responseCmd: 'ssi', timeoutMs: 15000, isAction: false,
+        responseCmd: 'ssi',
+        timeoutMs: kFirePeaksSsiTimeoutMs, // ⭐ 5s
+        isAction: false,
         predicate: (m) {
           if (m.payload == null) return true;
           try {

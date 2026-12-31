@@ -87,12 +87,20 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
       if (!mounted) return;
       found.sort((a, b) => a.distanceFromSource.compareTo(b.distanceFromSource));
       setState(() { _towersFound = found; _scanning = false; });
-      _snack(
-        found.isEmpty
-            ? 'مفيش tiles في R=${_settings.radiusTiles} — جرب R أكبر'
-            : '${found.length} tile — دوس "تحقق من الكل"',
-        found.isEmpty ? AppTheme.orange : AppTheme.green,
-      );
+
+      // ⭐ رسالة واضحة
+      if (found.isEmpty) {
+        _snack(
+          'مفيش أبراج في R=${_settings.radiusTiles} — '
+          'جرب R أكبر (100) أو قلعة تانية',
+          AppTheme.orange,
+        );
+      } else {
+        _snack(
+          '${found.length} برج — دوس "تحقق من الكل"',
+          AppTheme.green,
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _scanning = false);
@@ -254,7 +262,7 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
                           onPressed: _autoVerifyAll,
                           icon: const Icon(Icons.verified_rounded, size: 18),
                           label: Text(
-                            'تحقق من الكل ($pendingVerify tile)',
+                            'تحقق من الكل ($pendingVerify برج)',
                             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13,
                                 decoration: TextDecoration.none),
                           ),
@@ -440,11 +448,11 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
               child: Icon(Icons.local_fire_department_rounded, size: 48,
                   color: kFpOrange.withOpacity(0.7))),
             const SizedBox(height: 16),
-            Text('مفيش tiles لسه',
+            Text('مفيش أبراج',
                 style: TextStyle(color: AppTheme.textColor(context),
                     fontSize: 14, fontWeight: FontWeight.bold, decoration: TextDecoration.none)),
             const SizedBox(height: 4),
-            Text('دوس "مسح أبراج الطائفين" عشان تبدأ',
+            Text('دوس "مسح أبراج الطائفين" — جرب R=65+',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: AppTheme.subTextColor(context), fontSize: 11,
                     decoration: TextDecoration.none)),
@@ -532,7 +540,7 @@ class _FirePeaksScreenState extends State<FirePeaksScreen> {
                           else if (isVerifiedEmpty)
                             _badge('فاضي', Colors.grey)
                           else
-                            _badge('؟', kFpOrange),
+                            _badge('برج؟ AS ${t.as}', kFpOrange),
                         ],
                       ),
                       const SizedBox(height: 4),
